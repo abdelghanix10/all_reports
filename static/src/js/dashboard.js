@@ -20,10 +20,14 @@ export class AllReportsDashboard extends Component {
             endDate: today,
             datePreset: "today",
             selectedPosConfig: "",
+            groupByTime: "",      // "", "opened", "closed"
+            timeFrom: "05:00",    // 5:00 AM
+            timeTo: "15:00",      // 3:00 PM
             searchQuery: "",
             activeTab: "dashboard",
             data: {
                 pos_configs: [],
+                time_groups: [],
                 kpis: {
                     total_sales: 0,
                     net_sales: 0,
@@ -77,7 +81,14 @@ export class AllReportsDashboard extends Component {
             const result = await this.orm.call(
                 "all_reports.dashboard",
                 "get_dashboard_data",
-                [this.state.startDate, this.state.endDate, posConfigId]
+                [
+                    this.state.startDate,
+                    this.state.endDate,
+                    posConfigId,
+                    this.state.groupByTime || false,
+                    this.state.timeFrom || "05:00",
+                    this.state.timeTo || "15:00",
+                ]
             );
             this.state.data = result;
         } catch (e) {
@@ -137,6 +148,25 @@ export class AllReportsDashboard extends Component {
     async onPosConfigChange(ev) {
         this.state.selectedPosConfig = ev.target.value;
         await this.fetchData();
+    }
+
+    async onGroupByTimeChange(ev) {
+        this.state.groupByTime = ev.target.value;
+        await this.fetchData();
+    }
+
+    async onTimeFromChange(ev) {
+        this.state.timeFrom = ev.target.value || "05:00";
+        if (this.state.groupByTime) {
+            await this.fetchData();
+        }
+    }
+
+    async onTimeToChange(ev) {
+        this.state.timeTo = ev.target.value || "15:00";
+        if (this.state.groupByTime) {
+            await this.fetchData();
+        }
     }
 
     onSearchInput(ev) {

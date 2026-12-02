@@ -12,14 +12,32 @@ class AllReportsDashboard(models.TransientModel):
     _description = 'All Reports Dashboard Logic'
 
     @api.model
-    def get_dashboard_data(self, start_date_str, end_date_str, pos_config_id=False):
+    def get_dashboard_data(
+        self,
+        start_date_str,
+        end_date_str,
+        pos_config_id=False,
+        group_by_time=False,
+        time_from='05:00',
+        time_to='15:00',
+    ):
         _logger.info(
-            "AllReportsDashboard: get_dashboard_data called with %s to %s (pos_config_id=%s)",
-            start_date_str, end_date_str, pos_config_id
+            "AllReportsDashboard: get_dashboard_data called with %s to %s (pos_config_id=%s, group_by_time=%s, %s-%s)",
+            start_date_str, end_date_str, pos_config_id, group_by_time, time_from, time_to
         )
         try:
             start_date = datetime.strptime(start_date_str, '%Y-%m-%d').date()
             end_date = datetime.strptime(end_date_str, '%Y-%m-%d').date()
+
+            def _parse_time(t_str, fallback):
+                try:
+                    hh, mm = (t_str or '').split(':')
+                    return time(int(hh), int(mm))
+                except Exception:
+                    return fallback
+
+            t_from = _parse_time(time_from, time(5, 0))
+            t_to = _parse_time(time_to, time(15, 0))
 
             # Odoo 20 uses zoneinfo.ZoneInfo via self.env.tz
             user_tz = self.env.tz or ZoneInfo(self.env.user.tz or 'UTC')
@@ -39,6 +57,16 @@ class AllReportsDashboard(models.TransientModel):
                 aware_utc = dt_val.replace(tzinfo=utc_tz)
                 return aware_utc.astimezone(user_tz).strftime('%Y-%m-%d %H:%M')
 
+            def _time_in_window(dt_utc):
+                if not dt_utc:
+                    return False
+                local_t = dt_utc.replace(tzinfo=utc_tz).astimezone(user_tz).time()
+                t_end = time(t_to.hour, t_to.minute, 59, 999999)
+                if t_from <= t_end:
+                    return t_from <= local_t <= t_end
+                # Supports overnight ranges (e.g. 15:00 - 05:00)
+                return local_t >= t_from or local_t <= t_end
+
             # Available POS Configurations for the filter dropdown
             pos_configs = self.env['pos.config'].sudo().search_read([], ['id', 'name'])
 
@@ -46,23 +74,43 @@ class AllReportsDashboard(models.TransientModel):
             today = fields.Date.context_today(self)
             today_in_range = (start_date <= today <= end_date)
 
-            closed_domain = [
-                ('stop_at', '>=', start_of_day_utc),
-                ('stop_at', '<=', end_of_day_utc),
-            ]
-            open_domain = [('stop_at', '=', False)]
+            if group_by_time == 'opened':
+                opened_domain = [
+                    ('start_at', '>=', start_of_day_utc),
+                    ('start_at', '<=', end_of_day_utc),
+                ]
+                if pos_config_id:
+                    opened_domain.append(('config_id', '=', int(pos_config_id)))
+                sessions = self.env['pos.session'].sudo().search(opened_domain, order='start_at desc')
+                sessions = sessions.filtered(lambda s: _time_in_window(s.start_at))
+            elif group_by_time == 'closed':
+                closed_domain = [
+                    ('stop_at', '>=', start_of_day_utc),
+                    ('stop_at', '<=', end_of_day_utc),
+                ]
+                if pos_config_id:
+                    closed_domain.append(('config_id', '=', int(pos_config_id)))
+                sessions = self.env['pos.session'].sudo().search(closed_domain, order='stop_at desc')
+                sessions = sessions.filtered(lambda s: _time_in_window(s.stop_at))
+            else:
+                closed_domain = [
+                    ('stop_at', '>=', start_of_day_utc),
+                    ('stop_at', '<=', end_of_day_utc),
+                ]
+                open_domain = [('stop_at', '=', False)]
 
-            if pos_config_id:
-                config_id_int = int(pos_config_id)
-                closed_domain.append(('config_id', '=', config_id_int))
-                open_domain.append(('config_id', '=', config_id_int))
+                if pos_config_id:
+                    config_id_int = int(pos_config_id)
+                    closed_domain.append(('config_id', '=', config_id_int))
+                    open_domain.append(('config_id', '=', config_id_int))
 
-            sessions = self.env['pos.session'].sudo().search(closed_domain, order='start_at desc')
-            if today_in_range:
-                open_sessions = self.env['pos.session'].sudo().search(open_domain, order='start_at desc')
-                sessions = open_sessions | sessions
+                sessions = self.env['pos.session'].sudo().search(closed_domain, order='start_at desc')
+                if today_in_range:
+                    open_sessions = self.env['pos.session'].sudo().search(open_domain, order='start_at desc')
+                    sessions = open_sessions | sessions
 
             sessions_data = []
+            time_groups_agg = {}
             sales_agg = {}
             global_products_agg = {}
             global_payments_agg = {}
@@ -191,6 +239,24 @@ class AllReportsDashboard(models.TransientModel):
                         {'name': k, 'amount': v}
                         for k, v in sorted(session_payments.items(), key=lambda x: x[1], reverse=True)
                     ]
+
+                    if group_by_time in ('opened', 'closed'):
+                        ref_dt = session.start_at if group_by_time == 'opened' else session.stop_at
+                        if ref_dt:
+                            local_dt = ref_dt.replace(tzinfo=utc_tz).astimezone(user_tz)
+                            hour_key = local_dt.strftime('%H:00')
+                            hour_label = f"{local_dt.strftime('%H')}:00 – {local_dt.strftime('%H')}:59"
+                            if hour_key not in time_groups_agg:
+                                time_groups_agg[hour_key] = {
+                                    'key': hour_key,
+                                    'label': hour_label,
+                                    'session_count': 0,
+                                    'order_count': 0,
+                                    'total_sales': 0.0,
+                                }
+                            time_groups_agg[hour_key]['session_count'] += 1
+                            time_groups_agg[hour_key]['order_count'] += order_count
+                            time_groups_agg[hour_key]['total_sales'] += total
 
                     sessions_data.append({
                         'name': f"{session.config_id.name} - {session.name}",
@@ -328,8 +394,13 @@ class AllReportsDashboard(models.TransientModel):
 
             avg_order_value = (total_gross_sales / total_orders_count) if total_orders_count else 0.0
 
+            time_groups = [
+                v for _, v in sorted(time_groups_agg.items(), key=lambda item: item[0])
+            ]
+
             return {
                 'pos_configs': pos_configs,
+                'time_groups': time_groups,
                 'kpis': {
                     'total_sales': total_gross_sales,
                     'net_sales': total_gross_sales - total_tax,

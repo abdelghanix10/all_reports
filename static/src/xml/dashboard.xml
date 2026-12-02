@@ -43,6 +43,27 @@
                         <input type="date" class="form-control form-control-sm" t-att-value="this.state.endDate" t-on-change="(ev) => this.onEndDateChange(ev)"/>
                     </div>
 
+                    <!-- Group By Time Filter (Opened / Closed) -->
+                    <div class="d-flex align-items-center gap-1 o_all_reports_no_print">
+                        <label class="small fw-bold text-nowrap">Group By Time:</label>
+                        <select class="form-select form-select-sm" style="width: auto;" t-on-change="(ev) => this.onGroupByTimeChange(ev)">
+                            <option value="" t-att-selected="this.state.groupByTime === ''">All Times</option>
+                            <option value="opened" t-att-selected="this.state.groupByTime === 'opened'">Opened Time</option>
+                            <option value="closed" t-att-selected="this.state.groupByTime === 'closed'">Closed Time</option>
+                        </select>
+                        <input type="time" class="form-control form-control-sm" style="width: auto;"
+                               title="Start Time"
+                               t-att-disabled="!this.state.groupByTime"
+                               t-att-value="this.state.timeFrom"
+                               t-on-change="(ev) => this.onTimeFromChange(ev)"/>
+                        <span class="small text-muted">–</span>
+                        <input type="time" class="form-control form-control-sm" style="width: auto;"
+                               title="End Time"
+                               t-att-disabled="!this.state.groupByTime"
+                               t-att-value="this.state.timeTo"
+                               t-on-change="(ev) => this.onTimeToChange(ev)"/>
+                    </div>
+
                     <!-- Actions: Refresh, Export CSV, Print -->
                     <div class="btn-group btn-group-sm o_all_reports_no_print">
                         <button type="button" class="btn btn-outline-secondary" title="Refresh" t-on-click="() => this.fetchData()">
@@ -223,6 +244,38 @@
                 </div>
             </div>
             <div class="card-body p-0">
+                <div t-if="this.state.groupByTime" class="px-3 py-2 bg-light border-bottom">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <span class="small fw-bold text-primary">
+                            <i class="fa fa-clock-o me-1"/>
+                            Grouped by <t t-out="this.state.groupByTime === 'opened' ? 'Opened Time' : 'Closed Time'"/>
+                            (<t t-out="this.state.timeFrom"/> – <t t-out="this.state.timeTo"/>)
+                        </span>
+                        <span class="small text-muted">
+                            <t t-out="this.filteredSessions.length"/> session(s) matched
+                        </span>
+                    </div>
+                    <div t-if="this.state.data.time_groups.length > 0" class="table-responsive">
+                        <table class="table table-sm table-bordered mb-0 bg-white small">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Time Slot (<t t-out="this.state.groupByTime === 'opened' ? 'Opened' : 'Closed'"/>)</th>
+                                    <th class="text-end">Sessions</th>
+                                    <th class="text-end">Orders</th>
+                                    <th class="text-end">Total Sales</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr t-foreach="this.state.data.time_groups" t-as="tg" t-key="tg.key">
+                                    <td class="fw-bold" t-out="tg.label"/>
+                                    <td class="text-end" t-out="tg.session_count"/>
+                                    <td class="text-end" t-out="tg.order_count"/>
+                                    <td class="text-end fw-bold text-success" t-out="this.formatCurrency(tg.total_sales)"/>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
                 <t t-foreach="this.paginatedSessions" t-as="session" t-key="session.id">
                     <div class="border-bottom p-3">
                         <div class="d-flex justify-content-between align-items-center mb-2">
