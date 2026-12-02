@@ -14,4 +14,6 @@
             </notebook>
         </field>
     </record>
+
+    <function model="res.users" name="_all_reports_init_admin_access"/>
 </odoo>
